@@ -53,8 +53,9 @@ jobs:
         run: |
           $app = Start-Process .\Watermarker.exe -PassThru
           try {
-            $page = Invoke-WebRequest http://127.0.0.1:8420 -MaximumRetryCount 30 -RetryIntervalSec 1
-            if ($page.Content -notmatch '<title>Watermarker</title>') { throw 'The page did not load' }
+            # The exe unpacks itself first, so keep trying for a while
+            $page = curl.exe -sS --fail --retry 60 --retry-connrefused --retry-delay 1 --retry-max-time 60 http://127.0.0.1:8420 | Out-String
+            if ($page -notmatch '<title>Watermarker</title>') { throw 'The page did not load' }
           } finally {
             taskkill /T /F /PID $app.Id
           }
