@@ -1,0 +1,60 @@
+name: Checks
+
+on:
+  push:
+  release:
+    types: [published, edited]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  page:
+    name: Product page
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Only product files, no source code
+        run: |
+          extra=$(git ls-files | grep -vE '^(README\.md|THIRD-PARTY-NOTICES\.txt|images/[a-z-]+\.jpg|\.github/workflows/checks\.yml)$' || true)
+          if [ -n "$extra" ]; then echo "::error::These files do not belong here: $extra"; exit 1; fi
+      - name: Every picture and file linked in the README exists
+        run: |
+          grep -oE '\]\([^)#]+\)' README.md | sed 's/^](//; s/)$//' | grep -v '^http' | sort -u | while read -r file; do
+            [ -f "$file" ] || { echo "::error::Missing: $file"; exit 1; }
+          done
+
+  download:
+    name: Download and start the app
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Download the latest release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download --repo $env:GITHUB_REPOSITORY --pattern Watermarker.exe --pattern THIRD-PARTY-NOTICES.txt
+      - name: Compare the SHA-256 with the release notes
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $hash = (Get-FileHash Watermarker.exe -Algorithm SHA256).Hash
+          $notes = gh release view --repo $env:GITHUB_REPOSITORY --json body --jq .body | Out-String
+          if ($notes -notmatch $hash) { throw "The release notes do not contain $hash" }
+          "SHA-256 matches: $hash"
+      - name: Start it and open the page
+        shell: pwsh
+        env:
+          WATERMARKER_NO_BROWSER: "1"
+          WATERMARKER_PORT: "8420"
+        run: |
+          $app = Start-Process .\Watermarker.exe -PassThru
+          try {
+            $page = Invoke-WebRequest http://127.0.0.1:8420 -MaximumRetryCount 30 -RetryIntervalSec 1
+            if ($page.Content -notmatch '<title>Watermarker</title>') { throw 'The page did not load' }
+          } finally {
+            taskkill /T /F /PID $app.Id
+          }
